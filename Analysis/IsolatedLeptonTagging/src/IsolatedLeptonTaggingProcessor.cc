@@ -13,6 +13,7 @@
 #include <EVENT/Track.h>
 #include <marlin/Exceptions.h>
 #include <EVENT/Vertex.h>
+#include <UTIL/LCIterator.h>
 
 // ----- include for verbosity dependend logging ---------
 #include "marlin/VerbosityLevels.h"
@@ -25,6 +26,7 @@
 #include "Utilities.h"
 
 #include <memory>
+#include <algorithm>
 
 using namespace lcio ;
 using namespace marlin ;
@@ -235,30 +237,28 @@ void IsolatedLeptonTaggingProcessor::processEvent( LCEvent * evt ) {
   pPFOsWithoutIsoLepCollection->setSubset(true);
   pIsoLepCollection->setSubset(true);
 
-  // -- get Primary Vertex collection --
-  // primary vertex from VertexFinder (LCFIPlus)
-  LCCollection *colPVtx = nullptr;
-  try {
-    colPVtx = evt->getCollection(_colPVtx);
-    if(colPVtx->getNumberOfElements() == 0) {
-      std::cerr << "Vertex collection (" << _colPVtx << ") is empty !" << std::endl;
-      addOutputColls(evt, pPFOsWithoutIsoLepCollection.release(), pIsoLepCollection.release());
-      return;
-    }
-  }
-  catch(DataNotAvailableException &e) {
-    std::cerr << "No Vertex collection found (" << _colPVtx << ") !" << std::endl;
-    // In the sense that empty collections should be the default instead of
-    // missing collections this case really means there is a problem!
-    throw;
-  }
-
-  Vertex *pvtx = dynamic_cast<Vertex*>(colPVtx->getElementAt(0));
-  Double_t z_pvtx = pvtx->getPosition()[2];
 
   // -- get PFO collection --
   LCCollection *colPFO = evt->getCollection(_colPFOs);
   // Not catching here, since a missing PFO collection is definitely a problem
+
+  // get Primary Vertex collection --
+  // primary vertex from VertexFinder (LCFIPlus)
+  LCCollection *colPVtx = evt->getCollection(_colPVtx);
+  if (colPVtx->getNumberOfElements() == 0) {
+    streamlog_out(DEBUG5) << "Vertex collection (" << _colPVtx << ") is empty!" << std::endl;
+    // Fill all elements from the input PFOs to the output PFOs. Since without
+    // PV there isolated lepton tagging cannot be done, there will also be no
+    // isolated leptons to be removed from this collection
+    auto collIter = lcio::LCIterator<lcio::ReconstructedParticle>(colPFO);
+    while (auto* obj = collIter.next()) {
+      pPFOsWithoutIsoLepCollection->addElement(obj);
+    }
+    addOutputColls(evt, pPFOsWithoutIsoLepCollection.release(), pIsoLepCollection.release());
+  }
+
+  Vertex *pvtx = dynamic_cast<Vertex*>(colPVtx->getElementAt(0));
+  Double_t z_pvtx = pvtx->getPosition()[2];
 
   Int_t nPFOs = colPFO->getNumberOfElements();
   std::vector<lcio::ReconstructedParticle*> newPFOs;
@@ -398,12 +398,12 @@ void IsolatedLeptonTaggingProcessor::processEvent( LCEvent * evt ) {
 
 
   // save the selected lepton to a new collection
-  for (const auto* obj : isoLeptons) {
+  for (auto* obj : isoLeptons) {
     pIsoLepCollection->addElement(obj);
   }
 
   // save other PFOs to a new collection
-  for (const auto* obj : newPFOs) {
+  for (auto* obj : newPFOs) {
     // Only add the ones that are not isolated leptons
     if (std::find(isoLeptons.cbegin(), isoLeptons.cend(), obj) == isoLeptons.cend()) {
       pPFOsWithoutIsoLepCollection->addElement(obj);
